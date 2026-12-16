@@ -195,6 +195,24 @@ std::size_t tensor_bytes(const TensorDescriptor& tensor) {
       "muDNN Matmul dense tensor bytes");
 }
 
+template <typename BatchMatMul>
+musa::dnn::Status batch_workspace_size(BatchMatMul& operation,
+                                        musa::dnn::Handle& handle,
+                                        std::size_t& bytes,
+                                        musa::dnn::Tensor& output,
+                                        musa::dnn::Tensor& a,
+                                        musa::dnn::Tensor& b) {
+  if constexpr (requires {
+                  operation.GetWorkspaceSize(handle, bytes, output, a, b);
+                }) {
+    return operation.GetWorkspaceSize(handle, bytes, output, a, b);
+  } else {
+    // The extended query takes D, A, B, C and MatMulLtParam. Run uses
+    // the same tensor for C and D, with beta zero and no epilogue.
+    return operation.GetWorkspaceSize(handle, bytes, output, a, b, output, {});
+  }
+}
+
 void configure_tensor_descriptor(musa::dnn::Tensor& tensor,
                                  const TensorDescriptor& descriptor) {
   check_mudnn(tensor.SetType(mudnn_data_type(descriptor.data_type)),
@@ -366,9 +384,9 @@ struct MudnnMatmulOperation::Impl {
             matmul.GetWorkspaceSize(handle, scratch_bytes, output, a, b),
             "muDNN MatMul::GetWorkspaceSize");
       } else {
-        check_mudnn(batch_matmul.GetWorkspaceSize(
-                        handle, scratch_bytes, output, a, b),
-                    "muDNN BatchMatMul::GetWorkspaceSize");
+        check_mudnn(
+            batch_workspace_size(batch_matmul, handle, scratch_bytes, output, a, b),
+            "muDNN BatchMatMul::GetWorkspaceSize");
       }
       workspace_bytes = scratch_bytes;
       return;
