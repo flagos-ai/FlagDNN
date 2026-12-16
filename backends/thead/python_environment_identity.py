@@ -153,11 +153,6 @@ def _validate_triton(root: Path) -> dict[str, ModuleType]:
         raise RuntimeError(
             "Triton CUDA compiler lacks the PPU compatibility path"
         )
-    distribution, _ = ppu_distribution(root)
-    if "ppu" not in distribution.version.lower():
-        raise RuntimeError(
-            "configured Triton distribution is not the PPU-qualified build"
-        )
     return modules
 
 

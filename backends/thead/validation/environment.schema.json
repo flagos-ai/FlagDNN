@@ -102,10 +102,7 @@
         "repository_root": {"$ref": "#/$defs/absolute_path"},
         "package_file": {"$ref": "#/$defs/absolute_path"},
         "module_version": {"type": "string", "minLength": 1},
-        "distribution_version": {
-          "type": "string",
-          "pattern": "[Pp][Pp][Uu]"
-        },
+        "distribution_version": {"type": "string", "minLength": 1},
         "distribution_metadata": {"$ref": "#/$defs/absolute_path"},
         "backend_catalog": {
           "type": "array",

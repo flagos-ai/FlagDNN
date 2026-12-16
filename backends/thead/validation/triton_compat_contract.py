@@ -44,6 +44,7 @@ class CompatibilityContract(unittest.TestCase):
         for name, backend, version in (
             ("triton", "nvidia", "3.5.0+ppu"),
             ("flagtree", "ppu", "0.6.0+ppu"),
+            ("flagtree-ppu", "ppu", "0.7.1.dev20261116"),
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -303,7 +304,8 @@ configure_triton_path(root)
 import triton, dataclasses, _csv
 assert Path(triton.__file__).parent.parent == Path(root)
 assert not Path(dataclasses.__file__).is_relative_to(root)
-assert not Path(_csv.__file__).is_relative_to(root)
+if _csv.__spec__.origin != "built-in":
+    assert not Path(_csv.__file__).is_relative_to(root)
 assert triton.Options().value == 1
 assert sys.path.count(root) == 1
 """

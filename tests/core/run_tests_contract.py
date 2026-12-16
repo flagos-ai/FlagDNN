@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest.mock import patch
 
 
 def require(condition: bool, message: str) -> None:
@@ -507,6 +508,28 @@ def check_platform_single_report_hooks(runner) -> None:
         )
 
 
+def check_optest_environment(runner) -> None:
+    for device in ("musa", "npu"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "CMakeLists.txt").write_text("VERSION 2.0.0")
+            result = runner.empty_environment()
+            result["torch"]["device_name"] = "vendor card"
+            stdout = "[WARNING] vendor import\n" + json.dumps(result) + "\n"
+            with patch.object(runner.subprocess, "run") as probe:
+                probe.return_value.stdout = stdout
+                env = runner.report_environment(
+                    root, root, "vendor", {}, device
+                )
+            require(
+                probe.call_args.kwargs["env"]["FLAGDNN_REPORT_DEVICE"]
+                == device
+                and env["torch"]["device_name"] == "vendor card"
+                and env["flag_dnn"]["device"] == device,
+                "vendor import diagnostics discarded the device report",
+            )
+
+
 def check_platform_batch_report_hooks(runner) -> None:
     """Platforms opt into report changes; the default archive stays intact."""
 
@@ -559,6 +582,36 @@ def check_platform_batch_report_hooks(runner) -> None:
         require(
             row == {"base": 0.006, "gems": 0.002, "speedup": 3.0},
             "generic native-pair serialization changed",
+        )
+        exported = runner.batch_suite_result(
+            "add", "benchmark", native_task, output, optest=True
+        )
+        raw = json.loads((output / exported["data_file"]).read_text())["add"]
+        detail = raw["details"][0]["result"][0]
+        require(
+            exported["data_file"] == "add/performance_result.json"
+            and raw["result"] == "passed"
+            and raw["details"][0]["dtype"] == "torch.float32"
+            and detail["shape_detail"] == native_case
+            and detail["latency_base"] == row["base"]
+            and detail["latency"] == row["gems"]
+            and detail["speedup"] == row["speedup"],
+            "optest JSON lost native benchmark details",
+        )
+        failed = runner.batch_suite_result(
+            "add",
+            "benchmark",
+            {
+                "status": "failed",
+                "exit_code": 1,
+                "record_errors": ["bad record"],
+            },
+            output,
+            optest=True,
+        )
+        require(
+            failed["status"] == "Failed" and failed["reason"] == "bad record",
+            "optest failed benchmark lost its reason",
         )
         partitions = {
             0: {"add": {"customized": False, "performance": performance}},
@@ -716,6 +769,25 @@ def check_platform_batch_report_hooks(runner) -> None:
             and report["result"]["sub"] == expected_results["sub"],
             "generic report hook failed to persist "
             "non-Hygon fields and statuses",
+        )
+
+        reset_partitions()
+        runner.atomic_write_summary(
+            output / "summary0.json", {"add": {"performance": exported}}
+        )
+        runner.write_batch_summary(
+            output,
+            environment,
+            [0, 1, 9],
+            adapter=GenericHook(),
+            platform_summary={"vendor_gate": "failed"},
+            exit_code=7,
+            optest=True,
+        )
+        raw = json.loads((output / exported["data_file"]).read_text())["add"]
+        require(
+            raw["result"] == "failed" and raw["reason"],
+            "optest details ignored the final platform outcome",
         )
 
         class MetadataHook:
@@ -3607,6 +3679,7 @@ def main() -> int:
     runner = load_runner(Path(sys.argv[1]).resolve())
     check_legacy_summary(runner)
     check_platform_single_report_hooks(runner)
+    check_optest_environment(runner)
     check_platform_batch_report_hooks(runner)
     check_operator_presets(runner)
     check_batch_runner(runner)

@@ -112,7 +112,8 @@ def ppu_distribution(
     candidates = [
         importlib.metadata.PathDistribution(metadata)
         for metadata in sorted(root.glob("*.dist-info"))
-        if _current_distribution_name(metadata) in {"triton", "flagtree"}
+        if _current_distribution_name(metadata)
+        in {"triton", "flagtree", "flagtree-ppu"}
     ]
     if len(candidates) != 1:
         raise RuntimeError(
@@ -122,7 +123,9 @@ def ppu_distribution(
             )
         )
     distribution = candidates[0]
-    if "ppu" not in distribution.version.lower():
+    # The per-vendor wheel moved the PPU qualifier to its project name.
+    name = distribution.metadata.get("Name", "").lower()
+    if name != "flagtree-ppu" and "ppu" not in distribution.version.lower():
         raise RuntimeError(
             "configured Triton distribution is not the PPU-qualified build"
         )
@@ -145,7 +148,7 @@ def ppu_distribution(
 def ppu_codegen_backend(root: Path) -> str:
     distribution, _ = ppu_distribution(root)
     name = distribution.metadata.get("Name", "").lower()
-    return "ppu" if name == "flagtree" else "nvidia"
+    return "nvidia" if name == "triton" else "ppu"
 
 
 def install_cuda_jit_bridge(standalone) -> None:

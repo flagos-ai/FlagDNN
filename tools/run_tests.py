@@ -465,7 +465,11 @@ def performance_file(
                         {
                             "shape_detail": case,
                             "latency_base": row["base"],
-                            "latency": row["flag_dnn"],
+                            "latency": (
+                                row["flag_dnn"]
+                                if "flag_dnn" in row
+                                else row["gems"]
+                            ),
                             "speedup": row["speedup"],
                             **{
                                 key: row[key]
@@ -510,7 +514,7 @@ def empty_environment() -> dict[str, Any]:
     }
 
 
-def probe_environment() -> dict[str, Any]:
+def probe_environment(device: str = "cuda") -> dict[str, Any]:
     """Collect legacy env fields without requiring a Python FlagDNN."""
     result = empty_environment()
     try:
@@ -521,11 +525,15 @@ def probe_environment() -> dict[str, Any]:
         import torch
 
         result["torch"]["version"] = str(torch.__version__)
-        result["torch"]["cuda_available"] = torch.cuda.is_available()
-        result["torch"]["device_count"] = torch.cuda.device_count()
-        if result["torch"]["cuda_available"]:
-            result["torch"]["device_name"] = torch.cuda.get_device_name()
-    except (ImportError, RuntimeError, AssertionError):
+        if device in ("musa", "npu"):
+            importlib.import_module(f"torch_{device}")
+        api = getattr(torch, device)
+        available = api.is_available()
+        result["torch"]["cuda_available"] = device == "cuda" and available
+        result["torch"]["device_count"] = api.device_count()
+        if available:
+            result["torch"]["device_name"] = api.get_device_name()
+    except (ImportError, RuntimeError, AssertionError, AttributeError):
         pass
     try:
         import triton
@@ -556,13 +564,22 @@ def report_environment(
                 str(Path(__file__)),
                 "--report-environment",
             ],
-            env=environment,
+            env={**environment, "FLAGDNN_REPORT_DEVICE": device},
             capture_output=True,
             text=True,
             check=True,
             timeout=30,
         )
-        result = json.loads(process.stdout)
+        # Vendor packages may print diagnostics while importing torch/triton.
+        line = next(
+            (
+                line
+                for line in reversed(process.stdout.splitlines())
+                if line.startswith("{")
+            ),
+            "",
+        )
+        result = json.loads(line)
     except (OSError, subprocess.SubprocessError, ValueError):
         result = empty_environment()
         result["python"] = "unknown"
@@ -2015,7 +2032,12 @@ def accuracy_records(operator: str, task: dict[str, Any]) -> dict[str, Any]:
 
 
 def batch_suite_result(
-    operator: str, suite: str, task: dict[str, Any], output: Path
+    operator: str,
+    suite: str,
+    task: dict[str, Any],
+    output: Path,
+    *,
+    optest: bool = False,
 ) -> dict[str, Any]:
     directory = output / operator
     directory.mkdir(parents=True, exist_ok=True)
@@ -2159,6 +2181,18 @@ def batch_suite_result(
                 )
         if data:
             result["test_case"] = operator
+        if optest and status != "timeout":
+            if result["status"] in {"Failed", "Skipped", "Error"}:
+                result["reason"] = (
+                    "; ".join(task.get("record_errors", []))
+                    or task.get("stderr", "").strip()
+                    or f"{operator} benchmark {result['status'].lower()} "
+                    f"(exit {result['exit_code']})"
+                )
+            relative = Path(operator) / "performance_result.json"
+            atomic_write_summary(
+                output / relative, performance_file(operator, task, result)
+            )
     if status == "timeout":
         if suite == "functional":
             return {
@@ -2198,6 +2232,7 @@ def write_batch_summary(
     environment: dict[str, Any],
     gpu_list: list[int],
     *,
+    optest: bool = False,
     adapter: ModuleType | None = None,
     platform_summary: dict[str, Any] | None = None,
     exit_code: int | None = None,
@@ -2240,6 +2275,23 @@ def write_batch_summary(
                 "platform adapter returned invalid batch report update"
             )
         if changed:
+            # Vendor performance gates run after the workers export details.
+            if optest:
+                for operator, entry in results.items():
+                    perf = entry.get("performance", {})
+                    relative = f"{operator}/performance_result.json"
+                    if perf.get("data_file") != relative:
+                        continue
+                    status = perf["status"].lower()
+                    if status in {"failed", "skipped"}:
+                        perf.setdefault(
+                            "reason",
+                            f"{operator} platform validation {status}",
+                        )
+                    atomic_write_summary(
+                        output / relative,
+                        performance_file(operator, {"status": status}, perf),
+                    )
             for gpu, partition in partitions.items():
                 atomic_write_summary(output / f"summary{gpu}.json", partition)
     atomic_write_summary(
@@ -2318,7 +2370,11 @@ def batch_worker(
                                 task.get(channel, ""), encoding="utf-8"
                             )
                     public[SUITE_NAMES[suite]] = batch_suite_result(
-                        operator, suite, task, output
+                        operator,
+                        suite,
+                        task,
+                        output,
+                        optest=settings["optest"],
                     )
                     task.pop("stdout", None)
                     task.pop("stderr", None)
@@ -2623,6 +2679,11 @@ def parse_arguments() -> argparse.Namespace:
         help="test data directory (default: results)",
     )
     parser.add_argument(
+        "--optest",
+        action="store_true",
+        help="export batch benchmark details in optest JSON format",
+    )
+    parser.add_argument(
         "--dump-output",
         action="store_true",
         help="dump stdout/stderr of each test to log files",
@@ -2644,6 +2705,8 @@ def parse_arguments() -> argparse.Namespace:
             "--appoint cannot be combined with --ops or --op-list-file"
         )
     arguments.batch = arguments.output is None
+    if arguments.optest and not arguments.batch:
+        parser.error("--optest requires batch mode")
     if not arguments.batch and (
         arguments.output_dir is not None
         or arguments.gpus is not None
@@ -3029,6 +3092,7 @@ def _run_main() -> int:
             for name in (
                 "accuracy_result.json",
                 "performance_result.log",
+                *(("performance_result.json",) if arguments.optest else ()),
                 "accuracy_stdout.log",
                 "accuracy_stderr.log",
                 "performance_stdout.log",
@@ -3048,6 +3112,7 @@ def _run_main() -> int:
                         "manifest_operators": manifest_operators,
                         "configuration": build_configuration,
                         "dump_output": arguments.dump_output,
+                        "optest": arguments.optest,
                     },
                     operators,
                     arguments.gpu_ids,
@@ -3179,6 +3244,7 @@ def _run_main() -> int:
             adapter=adapter,
             platform_summary=platform_summary,
             exit_code=final_exit_code,
+            optest=arguments.optest,
         )
     summary = {
         **summary_envelope(
@@ -3266,6 +3332,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--report-environment"]:
-        print(json.dumps(probe_environment()))
+        device = os.environ.get("FLAGDNN_REPORT_DEVICE", "cuda")
+        print(json.dumps(probe_environment(device)))
     else:
         raise SystemExit(main())
