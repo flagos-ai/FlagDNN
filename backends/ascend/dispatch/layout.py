@@ -501,7 +501,11 @@ def _layout_kernel_configuration(
         block = min(2048, 1 << (elements - 1).bit_length())
         return (
             "layout_dense_copy_kernel",
-            {"input_ptr": pointer_type, "output_ptr": pointer_type, "n_elements": "i32"},
+            {
+                "input_ptr": pointer_type,
+                "output_ptr": pointer_type,
+                "n_elements": "i32",
+            },
             {"BLOCK_SIZE": block},
             ((elements + block - 1) // block, 1, 1),
             [("tensor", None), ("tensor", None), ("scalar_i32", "n_elements")],

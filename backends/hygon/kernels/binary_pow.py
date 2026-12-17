@@ -29,7 +29,11 @@ def _apply_pow(left, right, OP_KIND: tl.constexpr):
         # FP64 intermediates avoid amplifying FP32 log rounding for large
         # exponents or bases close to one. Tiles containing zero, negative
         # bases, infinities or NaNs retain OCML's complete pow semantics.
-        safe = (left > 0.0) & (left < float("inf")) & (tl.abs(right) < float("inf"))
+        safe = (
+            (left > 0.0)
+            & (left < float("inf"))
+            & (tl.abs(right) < float("inf"))
+        )
         if tl.sum((~safe).to(tl.int32), 0) == 0:
             result = libdevice.exp2(
                 right.to(tl.float64) * libdevice.log2(left.to(tl.float64))

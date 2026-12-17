@@ -930,11 +930,17 @@ def gen_index_dense_kernel(
     if triton.cdiv(N_ELEMENTS, BLOCK_SIZE) * BLOCK_SIZE <= 2147483648:
         logical = tl.program_id(0) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     else:
-        logical = tl.program_id(0).to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+        logical = tl.program_id(0).to(tl.int64) * BLOCK_SIZE + tl.arange(
+            0, BLOCK_SIZE
+        )
     value = logical // INNER
     if OUTER != 1:
         value = value % AXIS_EXTENT
-    tl.store(output_ptr + logical, value.to(output_ptr.dtype.element_ty), logical < N_ELEMENTS)
+    tl.store(
+        output_ptr + logical,
+        value.to(output_ptr.dtype.element_ty),
+        logical < N_ELEMENTS,
+    )
 
 
 @triton.jit
@@ -1003,8 +1009,13 @@ def _concatenate_row_copy(
 ):
     row = tl.program_id(0)
     row_count: tl.constexpr = (
-        SHAPE[0] * SHAPE[1] * SHAPE[2] * SHAPE[3]
-        * SHAPE[4] * SHAPE[5] * SHAPE[6]
+        SHAPE[0]
+        * SHAPE[1]
+        * SHAPE[2]
+        * SHAPE[3]
+        * SHAPE[4]
+        * SHAPE[5]
+        * SHAPE[6]
     )
     if row < row_count:
         remaining = row.to(tl.int64)
@@ -1017,34 +1028,75 @@ def _concatenate_row_copy(
             output_base += coordinate * OUTPUT_STRIDES[axis]
         # Each store covers a full row window. Only use it when another
         # row cannot occupy the padding that we read and preserve here.
-        if (ROW_WINDOWS_DISJOINT and SHAPE[7] >= 128
-                and INPUT_STRIDES[7] <= 2 and OUTPUT_STRIDES[7] <= 2):
+        if (
+            ROW_WINDOWS_DISJOINT
+            and SHAPE[7] >= 128
+            and INPUT_STRIDES[7] <= 2
+            and OUTPUT_STRIDES[7] <= 2
+        ):
             if INPUT_STRIDES[7] == 2:
-                columns = tl.arange(0,2*BLOCK_SIZE)
-                packed = tl.load(input_ptr + source_base + columns, columns < 2*SHAPE[7]-1,other=0)
-                values, unused = tl.split(tl.reshape(packed,(BLOCK_SIZE,2)))
+                columns = tl.arange(0, 2 * BLOCK_SIZE)
+                packed = tl.load(
+                    input_ptr + source_base + columns,
+                    columns < 2 * SHAPE[7] - 1,
+                    other=0,
+                )
+                values, unused = tl.split(tl.reshape(packed, (BLOCK_SIZE, 2)))
             else:
-                columns = tl.arange(0,BLOCK_SIZE)
-                values = tl.load(input_ptr+source_base+columns,columns<SHAPE[7],other=0)
+                columns = tl.arange(0, BLOCK_SIZE)
+                values = tl.load(
+                    input_ptr + source_base + columns,
+                    columns < SHAPE[7],
+                    other=0,
+                )
             if OUTPUT_STRIDES[7] == 2:
-                columns = tl.arange(0,2*BLOCK_SIZE)
-                packed = tl.load(output_ptr+output_base+columns,columns<2*SHAPE[7]-1,other=0)
-                unused, holes = tl.split(tl.reshape(packed,(BLOCK_SIZE,2)))
-                values = tl.reshape(tl.join(values,holes),(2*BLOCK_SIZE,))
-                tl.store(output_ptr+output_base+columns,values,columns<2*SHAPE[7]-1)
+                columns = tl.arange(0, 2 * BLOCK_SIZE)
+                packed = tl.load(
+                    output_ptr + output_base + columns,
+                    columns < 2 * SHAPE[7] - 1,
+                    other=0,
+                )
+                unused, holes = tl.split(tl.reshape(packed, (BLOCK_SIZE, 2)))
+                values = tl.reshape(tl.join(values, holes), (2 * BLOCK_SIZE,))
+                tl.store(
+                    output_ptr + output_base + columns,
+                    values,
+                    columns < 2 * SHAPE[7] - 1,
+                )
             else:
-                columns = tl.arange(0,BLOCK_SIZE)
-                tl.store(output_ptr+output_base+columns,values,columns<SHAPE[7])
+                columns = tl.arange(0, BLOCK_SIZE)
+                tl.store(
+                    output_ptr + output_base + columns,
+                    values,
+                    columns < SHAPE[7],
+                )
         else:
             columns = tl.arange(0, BLOCK_SIZE)
-            value = tl.load(input_ptr + source_base + columns.to(tl.int64) * INPUT_STRIDES[7], columns < SHAPE[7], other=0)
-            tl.store(output_ptr + output_base + columns.to(tl.int64) * OUTPUT_STRIDES[7], value, columns < SHAPE[7])
+            value = tl.load(
+                input_ptr
+                + source_base
+                + columns.to(tl.int64) * INPUT_STRIDES[7],
+                columns < SHAPE[7],
+                other=0,
+            )
+            tl.store(
+                output_ptr
+                + output_base
+                + columns.to(tl.int64) * OUTPUT_STRIDES[7],
+                value,
+                columns < SHAPE[7],
+            )
 
 
 @triton.jit
 def concatenate_rows_kernel(
-    input0_ptr, input1_ptr, input2_ptr, input3_ptr, output_ptr,
-    AXIS: tl.constexpr, INPUT_COUNT: tl.constexpr,
+    input0_ptr,
+    input1_ptr,
+    input2_ptr,
+    input3_ptr,
+    output_ptr,
+    AXIS: tl.constexpr,
+    INPUT_COUNT: tl.constexpr,
     DIM_0: tl.constexpr,
     DIM_1: tl.constexpr,
     DIM_2: tl.constexpr,
@@ -1101,24 +1153,57 @@ def concatenate_rows_kernel(
     ROW_WINDOWS_DISJOINT: tl.constexpr,
 ):
     pointers = (input0_ptr, input1_ptr, input2_ptr, input3_ptr)
-    extents: tl.constexpr = (EXTENT_0,EXTENT_1,EXTENT_2,EXTENT_3)
-    output_strides: tl.constexpr = (OUTPUT_STRIDE_0,OUTPUT_STRIDE_1,OUTPUT_STRIDE_2,OUTPUT_STRIDE_3,OUTPUT_STRIDE_4,OUTPUT_STRIDE_5,OUTPUT_STRIDE_6,OUTPUT_STRIDE_7)
+    extents: tl.constexpr = (EXTENT_0, EXTENT_1, EXTENT_2, EXTENT_3)
+    output_strides: tl.constexpr = (
+        OUTPUT_STRIDE_0,
+        OUTPUT_STRIDE_1,
+        OUTPUT_STRIDE_2,
+        OUTPUT_STRIDE_3,
+        OUTPUT_STRIDE_4,
+        OUTPUT_STRIDE_5,
+        OUTPUT_STRIDE_6,
+        OUTPUT_STRIDE_7,
+    )
     input_strides: tl.constexpr = (
         (
-            INPUT0_STRIDE_0, INPUT0_STRIDE_1, INPUT0_STRIDE_2, INPUT0_STRIDE_3,
-            INPUT0_STRIDE_4, INPUT0_STRIDE_5, INPUT0_STRIDE_6, INPUT0_STRIDE_7,
+            INPUT0_STRIDE_0,
+            INPUT0_STRIDE_1,
+            INPUT0_STRIDE_2,
+            INPUT0_STRIDE_3,
+            INPUT0_STRIDE_4,
+            INPUT0_STRIDE_5,
+            INPUT0_STRIDE_6,
+            INPUT0_STRIDE_7,
         ),
         (
-            INPUT1_STRIDE_0, INPUT1_STRIDE_1, INPUT1_STRIDE_2, INPUT1_STRIDE_3,
-            INPUT1_STRIDE_4, INPUT1_STRIDE_5, INPUT1_STRIDE_6, INPUT1_STRIDE_7,
+            INPUT1_STRIDE_0,
+            INPUT1_STRIDE_1,
+            INPUT1_STRIDE_2,
+            INPUT1_STRIDE_3,
+            INPUT1_STRIDE_4,
+            INPUT1_STRIDE_5,
+            INPUT1_STRIDE_6,
+            INPUT1_STRIDE_7,
         ),
         (
-            INPUT2_STRIDE_0, INPUT2_STRIDE_1, INPUT2_STRIDE_2, INPUT2_STRIDE_3,
-            INPUT2_STRIDE_4, INPUT2_STRIDE_5, INPUT2_STRIDE_6, INPUT2_STRIDE_7,
+            INPUT2_STRIDE_0,
+            INPUT2_STRIDE_1,
+            INPUT2_STRIDE_2,
+            INPUT2_STRIDE_3,
+            INPUT2_STRIDE_4,
+            INPUT2_STRIDE_5,
+            INPUT2_STRIDE_6,
+            INPUT2_STRIDE_7,
         ),
         (
-            INPUT3_STRIDE_0, INPUT3_STRIDE_1, INPUT3_STRIDE_2, INPUT3_STRIDE_3,
-            INPUT3_STRIDE_4, INPUT3_STRIDE_5, INPUT3_STRIDE_6, INPUT3_STRIDE_7,
+            INPUT3_STRIDE_0,
+            INPUT3_STRIDE_1,
+            INPUT3_STRIDE_2,
+            INPUT3_STRIDE_3,
+            INPUT3_STRIDE_4,
+            INPUT3_STRIDE_5,
+            INPUT3_STRIDE_6,
+            INPUT3_STRIDE_7,
         ),
     )
     for part in tl.static_range(INPUT_COUNT):
@@ -1133,8 +1218,22 @@ def concatenate_rows_kernel(
                 extents[part] if AXIS == 6 else DIM_6,
                 extents[part] if AXIS == 7 else DIM_7,
             )
-            offsets: tl.constexpr = (0, EXTENT_0, EXTENT_0+EXTENT_1, EXTENT_0+EXTENT_1+EXTENT_2)
-            _concatenate_row_copy(pointers[part], output_ptr, shape, input_strides[part], output_strides, offsets[part]*output_strides[AXIS], BLOCK_SIZE, ROW_WINDOWS_DISJOINT)
+            offsets: tl.constexpr = (
+                0,
+                EXTENT_0,
+                EXTENT_0 + EXTENT_1,
+                EXTENT_0 + EXTENT_1 + EXTENT_2,
+            )
+            _concatenate_row_copy(
+                pointers[part],
+                output_ptr,
+                shape,
+                input_strides[part],
+                output_strides,
+                offsets[part] * output_strides[AXIS],
+                BLOCK_SIZE,
+                ROW_WINDOWS_DISJOINT,
+            )
 
 
 @triton.jit
