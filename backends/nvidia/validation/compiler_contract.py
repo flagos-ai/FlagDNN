@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import hashlib
 import importlib
 from pathlib import Path
@@ -16,6 +17,27 @@ from flagdnn_codegen.provider_loader import (  # noqa: E402
     _load_provider,
     get_provider,
 )  # noqa: E402
+
+
+def _isolate_hint_discovery(isolation: ExitStack) -> None:
+    from unittest.mock import patch
+
+    # Older FlagTree probes the device even for explicit-target compilation.
+    # Newer versions use the configured backend without a device query.
+    module = "triton.compiler.hint_manager"
+    if importlib.util.find_spec(module) is None:
+        return
+    hints = importlib.import_module(module)
+    if hasattr(hints, "hint_get_flagtree_backend"):
+        isolation.enter_context(
+            patch.object(
+                hints, "hint_get_flagtree_backend", return_value="cuda"
+            )
+        )
+    if hasattr(hints, "_global_hint_manager"):
+        isolation.enter_context(
+            patch.object(hints, "_global_hint_manager", None)
+        )
 
 
 def tensor(uid, dimensions, virtual=False):
@@ -671,7 +693,6 @@ class PlanningContracts(unittest.TestCase):
             )
 
     def test_batchnorm_inference_tile_clamp_compiles_without_a_device(self):
-        from contextlib import ExitStack
         import os
         import tempfile
         from unittest.mock import patch
@@ -693,27 +714,7 @@ class PlanningContracts(unittest.TestCase):
                 isolation.enter_context(
                     patch.dict(os.environ, {"TRITON_CACHE_DIR": cache})
                 )
-                # FlagTree's optional hint resolver probes the active device
-                # even
-                # for explicit-target compilation. Isolate only that discovery;
-                # the NVIDIA hint handler and the actual compiler still run.
-                if (
-                    importlib.util.find_spec("triton.compiler.hint_manager")
-                    is not None
-                ):
-                    hints = importlib.import_module(
-                        "triton.compiler.hint_manager"
-                    )
-                    isolation.enter_context(
-                        patch.object(
-                            hints,
-                            "hint_get_flagtree_backend",
-                            return_value="cuda",
-                        )
-                    )
-                    isolation.enter_context(
-                        patch.object(hints, "_global_hint_manager", None)
-                    )
+                _isolate_hint_discovery(isolation)
                 for spatial in (1, 128, 257, 4096):
                     with self.subTest(spatial=spatial):
                         constants = dict(
@@ -747,8 +748,6 @@ class PlanningContracts(unittest.TestCase):
                         )
 
     def test_tensor_map_matmul_large_output_uses_64_bit_row_offsets(self):
-        from contextlib import ExitStack
-        from unittest.mock import patch
         import triton
         from triton.backends.compiler import GPUTarget
         from triton.compiler import ASTSource
@@ -778,19 +777,7 @@ class PlanningContracts(unittest.TestCase):
             **{key: "constexpr" for key in constants},
         }
         with ExitStack() as isolation:
-            if (
-                importlib.util.find_spec("triton.compiler.hint_manager")
-                is not None
-            ):
-                hints = importlib.import_module("triton.compiler.hint_manager")
-                isolation.enter_context(
-                    patch.object(
-                        hints, "hint_get_flagtree_backend", return_value="cuda"
-                    )
-                )
-                isolation.enter_context(
-                    patch.object(hints, "_global_hint_manager", None)
-                )
+            _isolate_hint_discovery(isolation)
             compiled = triton.compile(
                 ASTSource(
                     fn=function, signature=signature, constexprs=constants
