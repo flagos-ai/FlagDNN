@@ -202,9 +202,10 @@ function(flagdnn_mthreads_resolve_dependencies out_prefix)
   get_filename_component(_runtime_include_dir "${_runtime_header}" DIRECTORY)
   get_filename_component(_mudnn_include_dir "${_mudnn_header}" DIRECTORY)
   if(NOT _driver_include_dir STREQUAL _runtime_include_dir OR
-     NOT _driver_include_dir STREQUAL _mudnn_include_dir)
+     (NOT _mudnn_include_dir STREQUAL _driver_include_dir AND
+      NOT _mudnn_include_dir STREQUAL "${_driver_include_dir}/mudnncxx"))
     message(FATAL_ERROR
-      "MUSA and muDNN headers do not share one canonical include directory")
+      "muDNN C++ and MUSA headers must share the same SDK include root")
   endif()
   set(_musa_include_dir "${_driver_include_dir}")
 

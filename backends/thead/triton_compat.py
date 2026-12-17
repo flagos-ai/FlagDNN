@@ -69,15 +69,16 @@ def _metadata_state(path: Path) -> tuple[int, ...] | None:
     )
 
 
+def _project_name(distribution: importlib.metadata.Distribution) -> str:
+    metadata = distribution.metadata
+    return metadata["Name"].lower() if "Name" in metadata else ""
+
+
 @lru_cache(maxsize=2048)
 def _distribution_name(path: Path, _state: tuple) -> str:
     # Only cache the name used to select a distribution. The returned public
     # Distribution still reads version, RECORD, and file existence normally.
-    return (
-        importlib.metadata.PathDistribution(path)
-        .metadata.get("Name", "")
-        .lower()
-    )
+    return _project_name(importlib.metadata.PathDistribution(path))
 
 
 def _current_distribution_name(path: Path) -> str:
@@ -96,11 +97,7 @@ def _current_distribution_name(path: Path) -> str:
     # cached name. Installed packages normally have much older timestamps.
     cutoff = time_ns() - 2_000_000_000
     if any(item is not None and max(item[-2:]) > cutoff for item in state):
-        return (
-            importlib.metadata.PathDistribution(path)
-            .metadata.get("Name", "")
-            .lower()
-        )
+        return _project_name(importlib.metadata.PathDistribution(path))
     return _distribution_name(path, state)
 
 
@@ -112,7 +109,8 @@ def ppu_distribution(
     candidates = [
         importlib.metadata.PathDistribution(metadata)
         for metadata in sorted(root.glob("*.dist-info"))
-        if _current_distribution_name(metadata) in {"triton", "flagtree"}
+        if _current_distribution_name(metadata)
+        in {"triton", "flagtree", "flagtree-ppu"}
     ]
     if len(candidates) != 1:
         raise RuntimeError(
@@ -122,7 +120,9 @@ def ppu_distribution(
             )
         )
     distribution = candidates[0]
-    if "ppu" not in distribution.version.lower():
+    # The per-vendor wheel moved the PPU qualifier to its project name.
+    name = _project_name(distribution)
+    if name != "flagtree-ppu" and "ppu" not in distribution.version.lower():
         raise RuntimeError(
             "configured Triton distribution is not the PPU-qualified build"
         )
@@ -144,8 +144,8 @@ def ppu_distribution(
 
 def ppu_codegen_backend(root: Path) -> str:
     distribution, _ = ppu_distribution(root)
-    name = distribution.metadata.get("Name", "").lower()
-    return "ppu" if name == "flagtree" else "nvidia"
+    name = _project_name(distribution)
+    return "nvidia" if name == "triton" else "ppu"
 
 
 def install_cuda_jit_bridge(standalone) -> None:

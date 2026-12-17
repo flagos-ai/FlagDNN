@@ -19,6 +19,8 @@ from typing import Any
 
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from triton_compat import ppu_distribution  # noqa: E402
 
 
 _EXPECTED_TOP_LEVEL_KEYS = {
@@ -144,9 +146,10 @@ def _assert_static_document(
         isinstance(triton["module_version"], str) and triton["module_version"],
         "missing Triton module version",
     )
+    distribution, metadata = ppu_distribution(triton_root)
     _require(
-        isinstance(triton["distribution_version"], str)
-        and "ppu" in triton["distribution_version"].lower(),
+        triton["distribution_version"] == distribution.version
+        and triton["distribution_metadata"] == str(metadata),
         "Triton distribution is not PPU-qualified",
     )
     _require(

@@ -1261,11 +1261,10 @@ struct PreparedHygonLaunch {
   unsigned int shared_memory = 0;
 };
 
-PreparedHygonLaunch prepare_hip_launch(const JitFunction &function,
-                                       const HygonKernelArtifact &kernel,
-                                       std::size_t workspace_size,
-                                       std::size_t workspace_alignment,
-                                       std::size_t global_scratch_offset) {
+std::optional<PreparedHygonLaunch>
+prepare_hip_launch(const JitFunction &function, const HygonKernelArtifact &kernel,
+                   std::size_t workspace_size, std::size_t workspace_alignment,
+                   std::size_t global_scratch_offset) {
   JitTuningResources resources(kernel, workspace_size, workspace_alignment);
   RawArguments arguments(kernel, resources.allocations(), resources.workspace(),
                          resources.workspace() + global_scratch_offset);
@@ -1297,6 +1296,16 @@ PreparedHygonLaunch prepare_hip_launch(const JitFunction &function,
     hipGraphNodeType node_type = hipGraphNodeTypeEmpty;
     check_hip(hipGraphNodeGetType(kernel_node, &node_type),
               "hipGraphNodeGetType(libtriton_jit prepared launch)");
+    // DTK 26.10 reports a captured hipModuleLaunchKernel as type 200.
+    // Neither HIP kernel parameter API can describe this vendor node.
+    // Keep the already compiled JIT function and its exact launch signature.
+    constexpr int kDtkModuleLaunchNode = 200;
+    if (static_cast<int>(node_type) == kDtkModuleLaunchNode) {
+      check_hip(hipGraphDestroy(graph),
+                "hipGraphDestroy(libtriton_jit module launch)");
+      graph = nullptr;
+      return std::nullopt;
+    }
     require(node_type == hipGraphNodeTypeKernel,
             "libtriton_jit prepared launch captured a non-kernel HIP node",
             FLAGDNN_BACKEND_RESULT_COMPILATION_FAILED);
@@ -1343,7 +1352,7 @@ void launch_prepared_hip(const PreparedHygonLaunch &prepared,
 struct LoadedJitKernel {
   const JitFunction *function = nullptr;
   HygonKernelArtifact specification;
-  PreparedHygonLaunch prepared;
+  std::optional<PreparedHygonLaunch> prepared;
 };
 
 struct ExternalTensorBindingSpec {
@@ -1502,7 +1511,7 @@ public:
           prepare_candidate(function, stage, stage.variants[selected]);
         }
         HygonKernelArtifact specification = stage.variants[selected];
-        PreparedHygonLaunch prepared =
+        auto prepared =
             prepare_hip_launch(function, specification, logical_workspace_size_,
                                workspace_alignment_, global_scratch_offset_);
         kernels_.push_back({&function, std::move(specification), prepared});
@@ -1586,7 +1595,13 @@ public:
         RawArguments arguments(kernel.specification, bindings, binding_count,
                                reinterpret_cast<void *>(logical_workspace),
                                scratch_pointer(logical_workspace));
-        launch_prepared_hip(kernel.prepared, stream, arguments);
+        if (kernel.prepared) {
+          launch_prepared_hip(*kernel.prepared, stream, arguments);
+        } else {
+          // Construction can insert new overloads into the same JIT cache.
+          std::shared_lock lock(libtriton_jit_mutex);
+          launch_jit(*kernel.function, kernel.specification, stream, arguments);
+        }
       }
     } catch (const HygonError &) {
       throw;
@@ -1726,8 +1741,14 @@ private:
         RawArguments prefix_arguments(
             prefix.specification, resources.allocations(),
             resources.workspace(), scratch_pointer(resources.workspace()));
-        launch_prepared_hip(prefix.prepared, resources.stream(),
-                            prefix_arguments);
+        if (prefix.prepared) {
+          launch_prepared_hip(*prefix.prepared, resources.stream(),
+                              prefix_arguments);
+        } else {
+          // Candidate selection already holds the exclusive JIT lock.
+          launch_jit(*prefix.function, prefix.specification, resources.stream(),
+                     prefix_arguments);
+        }
       }
     };
     const auto launch_candidate = [&](std::size_t index) {

@@ -104,7 +104,9 @@ def _expand_concatenate_group(group):
         # The runtime flattens all grid dimensions into one uint32 block count.
         and rows * len(inputs) <= 2**32 - 1
     ):
-        return [{**group, "parameters": {**parameters, "_concatenate_rows": True}}]
+        return [
+            {**group, "parameters": {**parameters, "_concatenate_rows": True}}
+        ]
     return result
 
 
@@ -130,16 +132,23 @@ def _concatenate_rows_configuration(parameters, tensors):
         raise ValueError("concatenate row tile is too wide")
     rows = max(math.prod(t["dimensions"][:-1]) for t in inputs)
     if rows > 2**31 - 1 or rows * len(inputs) > 2**32 - 1:
-        raise ValueError("concatenate row grid exceeds the device launch limit")
+        raise ValueError(
+            "concatenate row grid exceeds the device launch limit"
+        )
     rank = len(output["dimensions"])
     axis = parameters["axis"]
     constants = {
         "AXIS": 8 - rank + axis,
         "INPUT_COUNT": len(inputs),
         "ROW_WINDOWS_DISJOINT": _row_windows_disjoint(output),
-        "BLOCK_SIZE": 1 << (max(t["dimensions"][-1] for t in inputs) - 1).bit_length(),
+        "BLOCK_SIZE": 1
+        << (max(t["dimensions"][-1] for t in inputs) - 1).bit_length(),
     }
-    constants.update(_shape_constants(output["dimensions"], output["strides"], "OUTPUT_STRIDE"))
+    constants.update(
+        _shape_constants(
+            output["dimensions"], output["strides"], "OUTPUT_STRIDE"
+        )
+    )
     for part in range(4):
         source = inputs[min(part, len(inputs) - 1)]
         constants[f"EXTENT_{part}"] = source["dimensions"][axis]
@@ -148,7 +157,10 @@ def _concatenate_rows_configuration(parameters, tensors):
     pointer = _STORAGE_POINTERS[output["data_type"]]
     return (
         "concatenate_rows_kernel",
-        {**{f"input{i}_ptr": pointer for i in range(4)}, "output_ptr": pointer},
+        {
+            **{f"input{i}_ptr": pointer for i in range(4)},
+            "output_ptr": pointer,
+        },
         constants,
         (rows, len(inputs), 1),
         [("tensor_alias", min(i, len(inputs) - 1)) for i in range(4)]
@@ -159,7 +171,10 @@ def _concatenate_rows_configuration(parameters, tensors):
 def _index_kernel_configuration(operation, parameters, tensors):
     for tensor in tensors:
         _validate_tensor(tensor)
-    if operation == "concatenate" and parameters.get("_concatenate_rows") is True:
+    if (
+        operation == "concatenate"
+        and parameters.get("_concatenate_rows") is True
+    ):
         return _concatenate_rows_configuration(parameters, tensors)
     output = tensors[-1]
     block = 256
@@ -189,11 +204,15 @@ def _index_kernel_configuration(operation, parameters, tensors):
             block = min(2048, 1 << (elements - 1).bit_length())
             return (
                 "gen_index_dense_kernel",
-                {"output_ptr": "*i32" if output["data_type"] == "int32" else "*fp32"},
+                {
+                    "output_ptr": (
+                        "*i32" if output["data_type"] == "int32" else "*fp32"
+                    )
+                },
                 {
                     "N_ELEMENTS": elements,
                     "AXIS_EXTENT": output["dimensions"][axis],
-                    "INNER": math.prod(output["dimensions"][axis + 1:]),
+                    "INNER": math.prod(output["dimensions"][axis + 1 :]),
                     "OUTER": math.prod(output["dimensions"][:axis]),
                     "BLOCK_SIZE": block,
                 },

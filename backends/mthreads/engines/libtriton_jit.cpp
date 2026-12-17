@@ -133,11 +133,26 @@ bool active_python_disables_bytecode() noexcept {
   return disabled > 0;
 }
 
+// libtriton_jit owns Py_InitializeEx. Preserve the embedding application's
+// pre-initialization flag across that call on CPython versions that expose it.
+#if PY_VERSION_HEX < 0x030F0000
+#if PY_VERSION_HEX >= 0x030C0000 && defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+int& python_bytecode_flag() noexcept { return Py_DontWriteBytecodeFlag; }
+#if PY_VERSION_HEX >= 0x030C0000 && defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+#endif
+
 class ScopedPythonBytecodeSuppression final {
  public:
   ScopedPythonBytecodeSuppression()
-      : python_was_initialized_(Py_IsInitialized() != 0),
-        previous_global_flag_(Py_DontWriteBytecodeFlag) {
+      : python_was_initialized_(Py_IsInitialized() != 0) {
+#if PY_VERSION_HEX < 0x030F0000
+    previous_global_flag_ = python_bytecode_flag();
+#endif
     if (const char* previous = std::getenv("PYTHONDONTWRITEBYTECODE");
         previous != nullptr) {
       previous_environment_ = previous;
@@ -166,7 +181,9 @@ class ScopedPythonBytecodeSuppression final {
       static_cast<void>(set_active_python_bytecode_disabled(
           previous_runtime_disabled_));
     }
-    Py_DontWriteBytecodeFlag = previous_global_flag_;
+#if PY_VERSION_HEX < 0x030F0000
+    python_bytecode_flag() = previous_global_flag_;
+#endif
     restore_environment();
   }
 
@@ -301,22 +318,28 @@ void configure_python_path() {
         !required.empty(),
         "mthreads TritonJIT Python path is not configured",
         FLAGDNN_BACKEND_RESULT_COMPILATION_FAILED);
-    const char* current_value = std::getenv("PYTHONPATH");
-    const std::string current =
-        current_value == nullptr ? std::string{} : current_value;
-    std::string_view remaining(current);
-    while (!remaining.empty()) {
-      const std::size_t separator = remaining.find(':');
-      if (remaining.substr(0, separator) == required) {
+    const char* current = std::getenv("PYTHONPATH");
+    std::string updated = required;
+    if (current != nullptr && *current != '\0') {
+      const std::string roots = ":" + required + ":";
+      std::string_view remaining(current);
+      while (true) {
+        const auto separator = remaining.find(':');
+        const auto entry = remaining.substr(0, separator);
+        if (roots.find(":" + std::string(entry) + ":") ==
+            std::string::npos) {
+          updated += ':';
+          updated += entry;
+        }
+        if (separator == std::string_view::npos) {
+          break;
+        }
+        remaining.remove_prefix(separator + 1);
+      }
+      if (updated == current) {
         return;
       }
-      if (separator == std::string_view::npos) {
-        break;
-      }
-      remaining.remove_prefix(separator + 1);
     }
-    const std::string updated =
-        current.empty() ? required : required + ":" + current;
     if (setenv("PYTHONPATH", updated.c_str(), 1) != 0) {
       throw MthreadsError(
           FLAGDNN_BACKEND_RESULT_COMPILATION_FAILED,

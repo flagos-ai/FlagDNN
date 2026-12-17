@@ -183,7 +183,7 @@ std::array<std::vector<float>, 2> make_inputs(std::string_view operation) {
       result[0][index] = real;
       result[1][index] = index % 3 == 0 ? real : real + 0.25F;
     } else if (operation == "min" || operation == "max") {
-      const float nan = std::numeric_limits<float>::quiet_NaN();
+      constexpr float nan = std::numeric_limits<float>::quiet_NaN();
       constexpr std::array<float, 8> kLeft = {0.0F, -0.0F, 1.0F,  nan,
                                               3.0F, nan,   -4.0F, 7.0F};
       const std::array<float, 8> right = {-0.0F, 0.0F, -2.0F, 5.0F,

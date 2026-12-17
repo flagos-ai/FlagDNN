@@ -372,6 +372,16 @@ def _collect_required(
         errors.append(str(error))
 
 
+def _mudnn_cpp_paths(musa_root: Path) -> tuple[Path, Path]:
+    # Newer SDKs reserve the top-level mudnn.h and libmudnn.so for C.
+    # Select a pair so a partial C++ installation fails during collection.
+    header = musa_root / "include" / "mudnncxx" / "mudnn.h"
+    library = musa_root / "lib" / "libmudnncxx.so"
+    if header.is_file() or library.is_file():
+        return header, library
+    return musa_root / "include" / "mudnn.h", musa_root / "lib" / "libmudnn.so"
+
+
 def collect_environment() -> dict[str, object]:
     errors: list[str] = []
     resources: dict[str, object] = {}
@@ -444,11 +454,9 @@ def collect_environment() -> dict[str, object]:
         "musa_driver_header",
         lambda: _file_record(musa_root / "include" / "musa.h"),
     )
+    mudnn_header, mudnn_library = _mudnn_cpp_paths(musa_root)
     _collect_required(
-        resources,
-        errors,
-        "mudnn_header",
-        lambda: _file_record(musa_root / "include" / "mudnn.h"),
+        resources, errors, "mudnn_header", lambda: _file_record(mudnn_header)
     )
     _collect_required(
         resources,
@@ -457,10 +465,7 @@ def collect_environment() -> dict[str, object]:
         lambda: _file_record(musa_root / "lib" / "libmusart.so"),
     )
     _collect_required(
-        resources,
-        errors,
-        "mudnn",
-        lambda: _file_record(musa_root / "lib" / "libmudnn.so"),
+        resources, errors, "mudnn", lambda: _file_record(mudnn_library)
     )
     _collect_required(
         resources,

@@ -22,6 +22,13 @@ set_tests_properties(
     LABELS "integration;mthreads"
     TIMEOUT 600)
 
+# The nested configure has its own cache. Keep an explicitly supplied fmt
+# package available when testing discovery of the installed TritonJIT.
+if(fmt_DIR)
+  set_property(TEST integration.mthreads.cmake_configuration_contract
+    PROPERTY ENVIRONMENT "fmt_DIR=${fmt_DIR}")
+endif()
+
 add_executable(
   flagdnn_test_mthreads_runtime
   integration/runtime_contract.cpp)
@@ -127,7 +134,10 @@ string(JSON _flagdnn_mthreads_python_prefix GET
 string(JSON _flagdnn_mthreads_musa_root GET
   "${_flagdnn_mthreads_validation_environment_json}"
   resources musa_root realpath)
+# A virtual environment may use a base interpreter outside its prefix.
+# Resolve the embedded Python before a system library with the same SONAME.
 set(_flagdnn_mthreads_test_library_path
+    ${FLAGDNN_MTHREADS_VALIDATION_PYTHON_LIBRARY_DIRS}
     "${_flagdnn_mthreads_python_prefix}/lib"
     "${_flagdnn_mthreads_torch_package}/lib"
     "${_flagdnn_mthreads_musa_root}/lib"

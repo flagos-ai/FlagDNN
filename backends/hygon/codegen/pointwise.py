@@ -109,7 +109,9 @@ def _specialize_pointwise_compute_source(
     return (marker + source).encode("utf-8")
 
 
-def _specialize_streaming_memory_source(source: str, node: dict[str, Any]) -> str:
+def _specialize_streaming_memory_source(
+    source: str, node: dict[str, Any]
+) -> str:
     """Keep cache hints effective for large, dense pointwise working sets.
 
     The gfx936 buffer-op lowering drops load/store cache modifiers. Express
@@ -148,7 +150,9 @@ def _specialize_streaming_memory_source(source: str, node: dict[str, Any]) -> st
         return source
 
     select = node["operation"] == "binary_select"
-    function = "binary_select_tensor_kernel" if select else "binary_contiguous_kernel"
+    function = (
+        "binary_select_tensor_kernel" if select else "binary_contiguous_kernel"
+    )
     first = source.index("@triton.jit\ndef " + function + "(")
     following = source.find("\n@triton.jit", first + 1)
     last = len(source) if following < 0 else following
@@ -161,9 +165,12 @@ def _specialize_streaming_memory_source(source: str, node: dict[str, Any]) -> st
     for pointer in pointers:
         original = pointer + " + offsets"
         if body.count(original) != 1:
-            raise ValueError("dense pointwise memory layout changed unexpectedly")
+            raise ValueError(
+                "dense pointwise memory layout changed unexpectedly"
+            )
         body = body.replace(
-            original, f"_hygon_streaming_pointer({pointer}, offsets, BLOCK_SIZE)"
+            original,
+            f"_hygon_streaming_pointer({pointer}, offsets, BLOCK_SIZE)",
         )
 
     lines = []
@@ -172,7 +179,9 @@ def _specialize_streaming_memory_source(source: str, node: dict[str, Any]) -> st
     for line in body.splitlines(keepends=True):
         if " = tl.load(" in line:
             if not line.rstrip().endswith(")"):
-                raise ValueError("dense pointwise load is no longer a single line")
+                raise ValueError(
+                    "dense pointwise load is no longer a single line"
+                )
             line = line.rstrip()[:-1] + ', cache_modifier=".cg")\n'
             loads += 1
         elif "mask=mask," in line or "mask=active\n" in line:

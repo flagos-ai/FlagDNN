@@ -104,21 +104,22 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 file(READ
   "${FLAGDNN_MTHREADS_DEPENDENCIES_ENVIRONMENT_REPORT}"
   _flagdnn_mthreads_environment_json)
-string(JSON _flagdnn_mthreads_torch_init GET
-  "${_flagdnn_mthreads_environment_json}"
-  python modules torch realpath)
-get_filename_component(
-  _flagdnn_mthreads_torch_package
-  "${_flagdnn_mthreads_torch_init}"
-  DIRECTORY)
-get_filename_component(
-  _flagdnn_mthreads_python_site_packages
-  "${_flagdnn_mthreads_torch_package}"
-  DIRECTORY)
-if(NOT IS_DIRECTORY "${_flagdnn_mthreads_python_site_packages}")
-  message(FATAL_ERROR
-    "validated mthreads Python site-packages directory disappeared")
-endif()
+# FlagTree may be installed with --target outside Torch's site-packages.
+# An installed consumer must also find it without inheriting PYTHONPATH.
+set(_flagdnn_mthreads_python_roots)
+foreach(_module IN ITEMS triton torch)
+  string(JSON _module_init GET
+    "${_flagdnn_mthreads_environment_json}"
+    python modules "${_module}" realpath)
+  get_filename_component(_package_dir "${_module_init}" DIRECTORY)
+  get_filename_component(_module_root "${_package_dir}" DIRECTORY)
+  if(NOT IS_DIRECTORY "${_module_root}")
+    message(FATAL_ERROR "validated mthreads ${_module} directory disappeared")
+  endif()
+  list(APPEND _flagdnn_mthreads_python_roots "${_module_root}")
+endforeach()
+list(REMOVE_DUPLICATES _flagdnn_mthreads_python_roots)
+list(JOIN _flagdnn_mthreads_python_roots ":" _flagdnn_mthreads_pythonpath)
 
 flagdnn_add_backend_plugin(mthreads INSTALL ABI_VERSION 2
   SOURCES
@@ -161,7 +162,7 @@ target_compile_definitions(
     "FLAGDNN_MTHREADS_JIT_PRIVATE_SHA256=\"${FLAGDNN_MTHREADS_JIT_PRIVATE_SHA256}\""
     "FLAGDNN_MTHREADS_JIT_GEN_SSIG_SHA256=\"${_flagdnn_mthreads_gen_ssig_sha256}\""
     "FLAGDNN_MTHREADS_JIT_STANDALONE_SHA256=\"${_flagdnn_mthreads_standalone_compile_sha256}\""
-    "FLAGDNN_MTHREADS_PYTHONPATH=\"${_flagdnn_mthreads_python_site_packages}\"")
+    "FLAGDNN_MTHREADS_PYTHONPATH=\"${_flagdnn_mthreads_pythonpath}\"")
 set_target_properties(
   flagdnn_backend_mthreads
   PROPERTIES
@@ -180,6 +181,9 @@ endif()
 # Values below are read by the platform validation subdirectory only. Keeping
 # them as INTERNAL cache entries avoids public target propagation and prevents
 # the production plugin from acquiring muDNN/reference dependencies.
+set(FLAGDNN_MTHREADS_VALIDATION_PYTHON_LIBRARY_DIRS
+    "${Python_LIBRARY_DIRS}"
+    CACHE INTERNAL "")
 set(FLAGDNN_MTHREADS_VALIDATION_MUDNN_LIBRARY
     "${FLAGDNN_MTHREADS_DEPENDENCIES_MUDNN_LIBRARY}"
     CACHE INTERNAL "")

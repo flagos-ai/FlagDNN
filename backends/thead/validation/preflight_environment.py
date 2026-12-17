@@ -283,7 +283,7 @@ def _probe_triton(triton_root_argument: Path) -> dict[str, Any]:
     )
     try:
         codegen_backend = ppu_codegen_backend(triton_root)
-        distribution, _ = ppu_distribution(triton_root)
+        distribution, metadata_file = ppu_distribution(triton_root)
     except RuntimeError as error:
         raise PreflightError("static_provenance_error", str(error)) from error
     catalog = getattr(backend_module, "backends", None)
@@ -335,25 +335,6 @@ def _probe_triton(triton_root_argument: Path) -> dict[str, Any]:
         raise PreflightError(
             "static_provenance_error", "unexpected Triton PPU binary extension"
         )
-    metadata_files = [
-        Path(distribution.locate_file(entry)).resolve(strict=True)
-        for entry in distribution.files or ()
-        if entry.name == "METADATA"
-        and entry.parent.name.endswith(".dist-info")
-    ]
-    if (
-        len(metadata_files) != 1
-        or not metadata_files[0].is_relative_to(triton_root)
-        or "ppu" not in distribution.version.lower()
-    ):
-        raise PreflightError(
-            "static_provenance_error",
-            (
-                "configured Triton distribution is not the installed "
-                "PPU-qualified build"
-            ),
-        )
-    metadata_file = metadata_files[0]
     repository, source_identity = _source_identity(
         triton_root,
         (

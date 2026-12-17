@@ -47,7 +47,11 @@ class Contracts(unittest.TestCase):
     def test_concatenate_row_windows_reject_interleaved_rows(self):
         dispatch = importlib.import_module(package + ".dispatch.index")
         output = tensor(1, [2, 257], "float32")
-        for strides, safe in [([514, 2], True), ([600, 2], True), ([1, 2], False)]:
+        for strides, safe in [
+            ([514, 2], True),
+            ([600, 2], True),
+            ([1, 2], False),
+        ]:
             output["strides"] = strides
             self.assertEqual(dispatch._row_windows_disjoint(output), safe)
         # A singleton leading dimension does not create a competing writer.
@@ -63,7 +67,9 @@ class Contracts(unittest.TestCase):
                 "gen_index", dict(axis=axis, n_elements=105), [output]
             )
             self.assertEqual(config[0], "gen_index_dense_kernel")
-            self.assertEqual((config[2]["INNER"], config[2]["OUTER"]), (inner, outer))
+            self.assertEqual(
+                (config[2]["INNER"], config[2]["OUTER"]), (inner, outer)
+            )
             output["strides"] = [80, 15, 2]
             fallback = dispatch._index_kernel_configuration(
                 "gen_index", dict(axis=axis, n_elements=105), [output]
@@ -71,38 +77,70 @@ class Contracts(unittest.TestCase):
             self.assertEqual(fallback[0], "gen_index_kernel")
         with self.assertRaises(ValueError):
             dispatch._index_kernel_configuration(
-                "gen_index", dict(axis=0, n_elements=2**31 + 1),
+                "gen_index",
+                dict(axis=0, n_elements=2**31 + 1),
                 [tensor(1, [2**31 + 1], "int32")],
             )
 
     def test_concatenate_row_launch_aliases_and_general_fallback(self):
         dispatch = importlib.import_module(package + ".dispatch.index")
         for count in [1, 2, 4, 5]:
-            inputs = [tensor(i + 1, [2, i + 3], "float32") for i in range(count)]
-            output = tensor(20, [2, sum(t["dimensions"][1] for t in inputs)], "float32")
-            group = dict(tensors=inputs + [output], input_uids=[t["uid"] for t in inputs],
-                         output_uids=[20], source_node_ids=[0],
-                         parameters=dict(axis=1, input_count=count,
-                                         n_elements=2 * output["dimensions"][1]))
+            inputs = [
+                tensor(i + 1, [2, i + 3], "float32") for i in range(count)
+            ]
+            output = tensor(
+                20, [2, sum(t["dimensions"][1] for t in inputs)], "float32"
+            )
+            group = dict(
+                tensors=inputs + [output],
+                input_uids=[t["uid"] for t in inputs],
+                output_uids=[20],
+                source_node_ids=[0],
+                parameters=dict(
+                    axis=1,
+                    input_count=count,
+                    n_elements=2 * output["dimensions"][1],
+                ),
+            )
             groups = dispatch._expand_concatenate_group(group)
             self.assertEqual(len(groups), 1 if count <= 4 else count)
             if count <= 4:
                 config = dispatch._index_kernel_configuration(
-                    "concatenate", groups[0]["parameters"], groups[0]["tensors"]
+                    "concatenate",
+                    groups[0]["parameters"],
+                    groups[0]["tensors"],
                 )
                 self.assertEqual(config[0], "concatenate_rows_kernel")
                 self.assertEqual(config[3], (2, count, 1))
-                self.assertEqual(config[4], [("tensor_alias", min(i, count - 1)) for i in range(4)]
-                                 + [("tensor_alias", count)])
-                plan = dict(configuration=config, source="unary", tensors=group["tensors"],
-                            parameters=group["parameters"], stage_id=0, operation="concatenate",
-                            source_node_ids=[0], dependencies=[])
-                with tempfile.TemporaryDirectory() as directory, patch.object(
-                    emitter, "plan_graph", return_value=([plan], {}, 0)
+                self.assertEqual(
+                    config[4],
+                    [("tensor_alias", min(i, count - 1)) for i in range(4)]
+                    + [("tensor_alias", count)],
+                )
+                plan = dict(
+                    configuration=config,
+                    source="unary",
+                    tensors=group["tensors"],
+                    parameters=group["parameters"],
+                    stage_id=0,
+                    operation="concatenate",
+                    source_node_ids=[0],
+                    dependencies=[],
+                )
+                with (
+                    tempfile.TemporaryDirectory() as directory,
+                    patch.object(
+                        emitter, "plan_graph", return_value=([plan], {}, 0)
+                    ),
                 ):
-                    stages, _ = emitter.emit({}, Path(directory), {"identity_sha256": "a" * 64})
-                self.assertEqual([a["uid"] for a in stages[0]["argument_sources"]],
-                                 [inputs[min(i, count - 1)]["uid"] for i in range(4)] + [20])
+                    stages, _ = emitter.emit(
+                        {}, Path(directory), {"identity_sha256": "a" * 64}
+                    )
+                self.assertEqual(
+                    [a["uid"] for a in stages[0]["argument_sources"]],
+                    [inputs[min(i, count - 1)]["uid"] for i in range(4)]
+                    + [20],
+                )
             group["parameters"]["n_elements"] += 1
             with self.assertRaises(ValueError):
                 dispatch._expand_concatenate_group(group)
@@ -114,9 +152,13 @@ class Contracts(unittest.TestCase):
         rows = 2**30
         inputs = [tensor(i + 1, [rows, 1], "boolean") for i in range(4)]
         output = tensor(20, [rows, 4], "boolean")
-        group = dict(tensors=inputs + [output], input_uids=[1, 2, 3, 4],
-                     output_uids=[20], source_node_ids=[0],
-                     parameters=dict(axis=1, input_count=4, n_elements=rows * 4))
+        group = dict(
+            tensors=inputs + [output],
+            input_uids=[1, 2, 3, 4],
+            output_uids=[20],
+            source_node_ids=[0],
+            parameters=dict(axis=1, input_count=4, n_elements=rows * 4),
+        )
         groups = dispatch._expand_concatenate_group(group)
         self.assertEqual(len(groups), 4)
         for expanded in groups:
@@ -127,7 +169,8 @@ class Contracts(unittest.TestCase):
             self.assertLessEqual(math.prod(config[3]), 2**32 - 1)
         with self.assertRaisesRegex(ValueError, "grid exceeds"):
             dispatch._index_kernel_configuration(
-                "concatenate", {**group["parameters"], "_concatenate_rows": True},
+                "concatenate",
+                {**group["parameters"], "_concatenate_rows": True},
                 group["tensors"],
             )
 
@@ -135,11 +178,22 @@ class Contracts(unittest.TestCase):
         dispatch = importlib.import_module(package + ".dispatch.layout")
         for dtype in ["boolean", "int32", "fp8_e4m3"]:
             a, b = tensor(1, [2, 3], dtype), tensor(2, [6], dtype)
+
             def config():
-                parameters = dict(input_rank=2, output_rank=1, reshape_mode=2, n_elements=6,
-                                  input_dimensions=a["dimensions"], input_strides=a["strides"],
-                                  output_dimensions=b["dimensions"], output_strides=b["strides"])
-                return dispatch._layout_kernel_configuration("reshape", parameters, [a, b])
+                parameters = dict(
+                    input_rank=2,
+                    output_rank=1,
+                    reshape_mode=2,
+                    n_elements=6,
+                    input_dimensions=a["dimensions"],
+                    input_strides=a["strides"],
+                    output_dimensions=b["dimensions"],
+                    output_strides=b["strides"],
+                )
+                return dispatch._layout_kernel_configuration(
+                    "reshape", parameters, [a, b]
+                )
+
             self.assertEqual(config()[0], "layout_dense_copy_kernel")
             b["strides"] = [2]
             self.assertEqual(config()[0], "layout_strided_copy_kernel")
@@ -414,7 +468,9 @@ class CannInstallationContracts(unittest.TestCase):
             f"innerversion=V100R001C10SPC001B250\narch={arch}\n"
         )
 
-    def _configure(self, infos, *, processor="aarch64", missing=(), alias=False):
+    def _configure(
+        self, infos, *, processor="aarch64", missing=(), alias=False
+    ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cann = root / "cann-9.0.0"
@@ -442,19 +498,21 @@ class CannInstallationContracts(unittest.TestCase):
                 f'set(CANN_ROOT "{selected}")\n'
                 "add_subdirectory(production)\nadd_subdirectory(validation)\n"
             )
-            # Match the real build's sibling directory scopes and imported targets.
+            # Mirror the build's sibling scopes and imported targets.
             for child in ("production", "validation"):
                 child_dir = root / child
                 child_dir.mkdir()
                 include = (
-                    f'include("{ROOT}/backends/ascend/cmake/TritonJITCompat.cmake")\n'
+                    f'include("{ROOT}/backends/ascend/cmake/'
+                    'TritonJITCompat.cmake")\n'
                     if child == "production"
                     else ""
                 )
                 (child_dir / "CMakeLists.txt").write_text(
                     include
                     + 'flagdnn_ascend_prepare_triton_jit("${CANN_ROOT}")\n'
-                    + 'if(NOT FLAGDNN_ASCEND_CANN_VERSION STREQUAL "9.0.0" OR\n'
+                    + "if(NOT FLAGDNN_ASCEND_CANN_VERSION "
+                    'STREQUAL "9.0.0" OR\n'
                     + "   NOT FLAGDNN_ASCEND_CANN_INNER_VERSION STREQUAL\n"
                     + '       "V100R001C10SPC001B250" OR\n'
                     + f'   NOT FLAGDNN_ASCEND_CANN_ROOT STREQUAL "{cann}")\n'
@@ -475,11 +533,17 @@ class CannInstallationContracts(unittest.TestCase):
                     "Ascend-cann-toolkit", arch=arch
                 )
             }
-            combined = {"ascend_all_cann_install.info": self._metadata(arch=arch)}
+            combined = {
+                "ascend_all_cann_install.info": self._metadata(arch=arch)
+            }
             for infos in (toolkit, combined, toolkit | combined):
                 for alias in (False, True):
-                    with self.subTest(arch=arch, files=list(infos), alias=alias):
-                        result = self._configure(infos, processor=arch, alias=alias)
+                    with self.subTest(
+                        arch=arch, files=list(infos), alias=alias
+                    ):
+                        result = self._configure(
+                            infos, processor=arch, alias=alias
+                        )
                         self.assertEqual(
                             result.returncode, 0, result.stdout + result.stderr
                         )
@@ -490,7 +554,10 @@ class CannInstallationContracts(unittest.TestCase):
         toolkit = "ascend_toolkit_install.info"
         cases = [
             ({}, "No ascend_toolkit_install.info"),
-            ({name: self._metadata("Ascend-cann-ops")}, "unexpected package_name"),
+            (
+                {name: self._metadata("Ascend-cann-ops")},
+                "unexpected package_name",
+            ),
             ({name: self._metadata(version="8.5.0")}, "requires CANN"),
             ({name: self._metadata(version="10.0.0")}, "requires CANN"),
             ({name: self._metadata(arch="x86_64")}, "does not match host"),
@@ -540,7 +607,9 @@ class CannInstallationContracts(unittest.TestCase):
                         missing=missing,
                     )
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("missing ACL headers", result.stdout + result.stderr)
+                    self.assertIn(
+                        "missing ACL headers", result.stdout + result.stderr
+                    )
 
     def test_cann_metadata_is_part_of_compiler_identity(self):
         identity = importlib.import_module(package + ".compiler_identity")
@@ -567,10 +636,13 @@ class CannInstallationContracts(unittest.TestCase):
                         ):
                             before = identity._configured_external_files()
                             self.assertIn("cann_package_info", before)
-                            info.write_text(self._metadata(version="9.1.0", arch=arch))
+                            info.write_text(
+                                self._metadata(version="9.1.0", arch=arch)
+                            )
                             after = identity._configured_external_files()
                             self.assertNotEqual(
-                                before["cann_package_info"], after["cann_package_info"]
+                                before["cann_package_info"],
+                                after["cann_package_info"],
                             )
 
 

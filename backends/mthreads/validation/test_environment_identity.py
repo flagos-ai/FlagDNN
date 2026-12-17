@@ -278,6 +278,40 @@ class EnvironmentContract(unittest.TestCase):
             environment_identity.validate_environment(document),
         )
 
+    def test_mudnn_cpp_paths_follow_sdk_layout(self) -> None:
+        legacy = (
+            self.musa_root / "include" / "mudnn.h",
+            self.musa_root / "lib" / "libmudnn.so",
+        )
+        self.assertEqual(
+            environment_identity._mudnn_cpp_paths(self.musa_root), legacy
+        )
+
+        header = self.musa_root / "include" / "mudnncxx" / "mudnn.h"
+        library = self.musa_root / "lib" / "libmudnncxx.so"
+        header.parent.mkdir()
+        header.touch()
+        library.touch()
+        self.assertEqual(
+            environment_identity._mudnn_cpp_paths(self.musa_root),
+            (header, library),
+        )
+
+    def test_incomplete_mudnn_cpp_sdk_never_pairs_with_c_api(self) -> None:
+        header = self.musa_root / "include" / "mudnncxx" / "mudnn.h"
+        library = self.musa_root / "lib" / "libmudnncxx.so"
+        header.parent.mkdir()
+        for present, missing in ((header, library), (library, header)):
+            with self.subTest(present=present):
+                present.touch()
+                self.assertEqual(
+                    environment_identity._mudnn_cpp_paths(self.musa_root),
+                    (header, library),
+                )
+                with self.assertRaises(FileNotFoundError):
+                    environment_identity._file_record(missing)
+                present.unlink()
+
     def test_validation_rejects_mixed_musa_roots(self) -> None:
         document = self.valid_document()
         outside = self.root / "system" / "libmudnn.so"

@@ -114,7 +114,10 @@ def _check_scalar_divisibility_specialization() -> None:
             function, {"n_elements": "i32"}, abi
         )
         assert signature == {"n_elements": expected}
-        assert codegen_abi._jit_full_signature(function, signature, {}) == expected
+        assert (
+            codegen_abi._jit_full_signature(function, signature, {})
+            == expected
+        )
 
 
 def _check_pointer_range_specialization(compiler: ModuleType) -> None:
@@ -2709,14 +2712,18 @@ def _check_pointwise_kernel_ownership(
         assert candidate.provider == "hygon_triton"
         assert candidate.source_layout == "platform"
         assert candidate.source == source_name
-        source = resolve_kernel_source(codegen_io._compiler_entry_path(), candidate)
+        source = resolve_kernel_source(
+            codegen_io._compiler_entry_path(), candidate
+        )
         assert source.name == source_name
         assert source.parent.name == "kernels"
         assert source.parent.parent.name == "hygon"
 
     # Streaming address hints require both dense traversal and the exact
     # alignment promised by the graph. Reject layouts where that proof fails.
-    from backends.hygon.codegen.pointwise import _specialize_streaming_memory_source
+    from backends.hygon.codegen.pointwise import (
+        _specialize_streaming_memory_source,
+    )
 
     binary_source = resolve_kernel_source(
         codegen_io._compiler_entry_path(), add

@@ -49,8 +49,8 @@ target_compile_features(
 target_include_directories(
   flagdnn_installed_mthreads_add
   PRIVATE
-    "${FLAGDNN_INSTALLED_MUSA_INCLUDE_DIR}"
-    "${FLAGDNN_INSTALLED_MUDNN_INCLUDE_DIR}")
+    "${FLAGDNN_INSTALLED_MUDNN_INCLUDE_DIR}"
+    "${FLAGDNN_INSTALLED_MUSA_INCLUDE_DIR}")
 target_link_libraries(
   flagdnn_installed_mthreads_add
   PRIVATE

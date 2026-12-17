@@ -212,7 +212,7 @@ def _jit_runtime_signature(
         if kind == "scalar_i32":
             # Scalars in the artifact ABI are fixed by the validated Graph,
             # rather than supplied by execution-time bindings.  Preserve their
-            # proven divisibility so masked pointwise loads/stores can vectorize.
+            # divisibility for vectorized masked pointwise loads/stores.
             value = argument.get("value")
             if (
                 isinstance(value, int)
@@ -220,7 +220,9 @@ def _jit_runtime_signature(
                 and value % 16 == 0
             ):
                 if result[name] != "i32":
-                    raise ValueError("JIT int32 argument is not a plain scalar")
+                    raise ValueError(
+                        "JIT int32 argument is not a plain scalar"
+                    )
                 result[name] = "i32:16"
             continue
         if kind not in {"tensor", "workspace_tensor"}:
