@@ -283,7 +283,9 @@ class EnvironmentContract(unittest.TestCase):
             self.musa_root / "include" / "mudnn.h",
             self.musa_root / "lib" / "libmudnn.so",
         )
-        self.assertEqual(environment_identity._mudnn_cpp_paths(self.musa_root), legacy)
+        self.assertEqual(
+            environment_identity._mudnn_cpp_paths(self.musa_root), legacy
+        )
 
         header = self.musa_root / "include" / "mudnncxx" / "mudnn.h"
         library = self.musa_root / "lib" / "libmudnncxx.so"
@@ -291,7 +293,8 @@ class EnvironmentContract(unittest.TestCase):
         header.touch()
         library.touch()
         self.assertEqual(
-            environment_identity._mudnn_cpp_paths(self.musa_root), (header, library)
+            environment_identity._mudnn_cpp_paths(self.musa_root),
+            (header, library),
         )
 
     def test_incomplete_mudnn_cpp_sdk_never_pairs_with_c_api(self) -> None:
