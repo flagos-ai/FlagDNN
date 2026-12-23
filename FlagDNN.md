@@ -1,8 +1,8 @@
-# FlagDNN 算子测试结果
+# FlagDNN Operator Benchmark Results
 
-> 更新时间：2026-12-24 00:02（UTC+8）
+> Last updated 2026-12-24 00:02 (UTC+8)
 
-| 算子 | 算子标准命名 | BW1000 | MTT S5000 | BI-V150 | PPU-ZW810E | Ascend910B | H800 | C550 | P800 | S60 | H100 | H20 | W7900D | BW1100 | L600 |
+| Operator | Standard Operator Name | BW1000 | MTT S5000 | BI-V150 | PPU-ZW810E | Ascend910B | H800 | C550 | P800 | S60 | H100 | H20 | W7900D | BW1100 | L600 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | add | - | 12.83 | 2.57 | 1.48 | 4.20 | 3.97 | / | / | / | / | / | / | / | / | / |
 | div | div | 2.53 | 2.45 | 5.96 | 4.83 | 3.81 | / | / | / | / | / | / | / | / | / |
