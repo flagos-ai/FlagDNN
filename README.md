@@ -3,6 +3,10 @@
 FlagDNN 是一个面向多种加速器平台的 C/C++ DNN Graph Runtime。不同平台的环境依赖
 和构建参数请参考对应的安装章节。
 
+## 算子性能测试结果
+
+各硬件平台的算子性能数据见仓库根目录的[`FlagDNN-performance.md`](./FlagDNN-performance.md)。
+
 ## 平台安装
 
 ### NVIDIA（英伟达）
